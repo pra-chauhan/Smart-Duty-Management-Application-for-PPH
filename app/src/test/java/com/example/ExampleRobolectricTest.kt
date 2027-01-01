@@ -87,7 +87,7 @@ class ExampleRobolectricTest {
         )
         repository.addOvertimeEntry(
             dateIso = day1,
-            employee = employees[0], // Nandan Singh (Shift 1)
+            employee = employees[0], // Dadan Singh (Shift 1)
             startMinutes = 12 * 60,
             endMinutes = 16 * 60,
             location = "Jali",
@@ -106,7 +106,7 @@ class ExampleRobolectricTest {
         assertEquals(3, summary.shift3Count)
         assertEquals(2, summary.restCount)
         assertEquals(2, summary.otCount)
-        assertEquals(1, warnings.size) // Only Nandan Singh overlaps
+        assertEquals(1, warnings.size) // Only Dadan Singh overlaps
 
         // Copy previous day into day 2
         val copiedFrom = repository.copyPreviousDayInto(day2)
@@ -131,5 +131,19 @@ class ExampleRobolectricTest {
         assertTrue(uri.toString().contains("fileprovider"))
         assertTrue(uri.toString().contains("Duty_Register_$day1.pdf"))
         assertEquals("Duty_Register_${DutyTimeUtils.formatIsoDate(DutyTimeUtils.parseIsoToMillis(day1))}.pdf", dummyPdf.name)
+    }
+
+    @Test
+    fun defaultEmployeesHaveStableCodesAndLinkUidPersists() = runTest {
+        repository.ensureDefaultEmployeesSeeded()
+        val employees = repository.observeEmployees().first()
+        assertEquals("EMP001", employees[0].resolvedCode)
+        assertEquals("EMP015", employees[14].resolvedCode)
+
+        val emp1 = employees[0]
+        repository.updateEmployeeLink(emp1.id, "uid_nandan_123", "nandan@example.com")
+        val reloaded = repository.observeEmployees().first().first { it.id == emp1.id }
+        assertEquals("uid_nandan_123", reloaded.linkedUid)
+        assertEquals("nandan@example.com", reloaded.linkedEmail)
     }
 }

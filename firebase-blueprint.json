@@ -1,0 +1,131 @@
+{
+  "entities": {
+    "Admin": {
+      "title": "Admin",
+      "description": "Marker document authorizing a Firebase Auth UID as a Duty Register administrator.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "description": "Admin email address" },
+        "displayName": { "type": "string", "description": "Admin display name" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update server timestamp" }
+      },
+      "required": ["createdAt", "updatedAt"]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Protected role record mapping a Firebase Auth UID to ADMIN or EMPLOYEE and an optional employeeId.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "description": "Google account email" },
+        "displayName": { "type": "string", "description": "Account display name" },
+        "role": { "type": "string", "enum": ["ADMIN", "EMPLOYEE"], "description": "Role assigned by admin" },
+        "employeeId": { "type": "string", "description": "Stable employee code EMP001-EMP999 when role is EMPLOYEE" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update server timestamp" }
+      },
+      "required": ["email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "Employee": {
+      "title": "Employee",
+      "description": "Permanent workplace employee master record keyed by stable code EMP001-EMP015+.",
+      "type": "object",
+      "properties": {
+        "serialNumber": { "type": "integer", "description": "Display serial number on register" },
+        "name": { "type": "string", "description": "Full employee name" },
+        "designation": { "type": "string", "description": "Role/designation such as Gunman or Guard" },
+        "active": { "type": "boolean", "description": "Whether employee is active" },
+        "linkedUid": { "type": "string", "description": "Linked Firebase Auth UID for employee login" },
+        "linkedEmail": { "type": "string", "description": "Linked Google email address" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update server timestamp" }
+      },
+      "required": ["serialNumber", "name", "designation", "active", "createdAt", "updatedAt"]
+    },
+    "DutyRegister": {
+      "title": "DutyRegister",
+      "description": "Daily register metadata keyed by YYYY-MM-DD.",
+      "type": "object",
+      "properties": {
+        "dateIso": { "type": "string", "description": "ISO date YYYY-MM-DD" },
+        "status": { "type": "string", "enum": ["DRAFT", "PUBLISHED"], "description": "Register status" },
+        "notes": { "type": "string", "description": "Optional register notes" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update server timestamp" },
+        "publishedAt": { "type": "string", "format": "date-time", "description": "Publish server timestamp when published" }
+      },
+      "required": ["dateIso", "status", "notes", "createdAt", "updatedAt"]
+    },
+    "DutyAllocation": {
+      "title": "DutyAllocation",
+      "description": "Daily regular shift or REST allocation keyed deterministically by {dateIso}_{employeeId}.",
+      "type": "object",
+      "properties": {
+        "dateIso": { "type": "string", "description": "ISO date YYYY-MM-DD" },
+        "employeeId": { "type": "string", "description": "Stable employee code EMP001-EMP999" },
+        "employeeUid": { "type": "string", "description": "Denormalized linked Firebase Auth UID for rule-safe queries" },
+        "serialNumber": { "type": "integer", "description": "Serial number snapshot" },
+        "employeeName": { "type": "string", "description": "Employee name snapshot" },
+        "designation": { "type": "string", "description": "Designation snapshot" },
+        "shiftCode": { "type": "string", "enum": ["SHIFT_1", "SHIFT_2", "SHIFT_3", "REST", "UNASSIGNED"], "description": "Assigned shift code" },
+        "startTime": { "type": "string", "description": "Formatted shift start time or REST" },
+        "endTime": { "type": "string", "description": "Formatted shift end time or REST" },
+        "location": { "type": "string", "description": "Duty location or REST" },
+        "extendsNextDay": { "type": "boolean", "description": "True when shift crosses midnight" },
+        "regularHours": { "type": "number", "description": "Regular working hours (7, 8, 9, or 0)" },
+        "published": { "type": "boolean", "description": "Denormalized flag from parent register status" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update server timestamp" }
+      },
+      "required": ["dateIso", "employeeId", "serialNumber", "employeeName", "designation", "shiftCode", "startTime", "endTime", "location", "extendsNextDay", "regularHours", "published", "createdAt", "updatedAt"]
+    },
+    "OvertimeEntry": {
+      "title": "OvertimeEntry",
+      "description": "Separate overtime assignment keyed deterministically by {dateIso}_{employeeId}_{entryKey}.",
+      "type": "object",
+      "properties": {
+        "dateIso": { "type": "string", "description": "ISO date YYYY-MM-DD" },
+        "employeeId": { "type": "string", "description": "Stable employee code EMP001-EMP999" },
+        "employeeUid": { "type": "string", "description": "Denormalized linked Firebase Auth UID" },
+        "employeeName": { "type": "string", "description": "Employee name snapshot" },
+        "designation": { "type": "string", "description": "Designation snapshot" },
+        "startMinutes": { "type": "integer", "description": "OT start minutes from midnight (0-1439)" },
+        "endMinutes": { "type": "integer", "description": "OT end minutes from midnight (0-1439)" },
+        "durationMinutes": { "type": "integer", "description": "Total OT duration in minutes handling overnight spans" },
+        "location": { "type": "string", "description": "OT location" },
+        "extendsNextDay": { "type": "boolean", "description": "True when OT crosses midnight" },
+        "notes": { "type": "string", "description": "Optional OT remarks" },
+        "published": { "type": "boolean", "description": "Denormalized flag from parent register status" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update server timestamp" }
+      },
+      "required": ["dateIso", "employeeId", "employeeName", "designation", "startMinutes", "endMinutes", "durationMinutes", "location", "extendsNextDay", "notes", "published", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Admin UID marker documents."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Role mapping documents (ADMIN or EMPLOYEE + employeeId)."
+    },
+    "/employees/{employeeId}": {
+      "schema": { "$ref": "#/entities/Employee" },
+      "description": "Master list of permanent employees (EMP001-EMP015+)."
+    },
+    "/duty_registers/{dateIso}": {
+      "schema": { "$ref": "#/entities/DutyRegister" },
+      "description": "Daily duty register metadata and draft/published status."
+    },
+    "/duty_allocations/{docId}": {
+      "schema": { "$ref": "#/entities/DutyAllocation" },
+      "description": "Regular shift and REST allocations per employee per date."
+    },
+    "/overtime_entries/{docId}": {
+      "schema": { "$ref": "#/entities/OvertimeEntry" },
+      "description": "Overtime duty entries per employee per date."
+    }
+  }
+}

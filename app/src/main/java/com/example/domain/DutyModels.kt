@@ -73,6 +73,14 @@ enum class ShiftType(
     val isWorkingShift: Boolean
         get() = this == SHIFT_1 || this == SHIFT_2 || this == SHIFT_3
 
+    val regularHours: Double
+        get() = when (this) {
+            SHIFT_1 -> 7.0
+            SHIFT_2 -> 8.0
+            SHIFT_3 -> 9.0
+            REST, UNASSIGNED -> 0.0
+        }
+
     companion object {
         fun fromCode(code: String): ShiftType =
             entries.firstOrNull { it.code == code } ?: UNASSIGNED
@@ -92,6 +100,8 @@ enum class RegisterStatus(val code: String, val label: String) {
 }
 
 object DutyConstants {
+    const val BOOTSTRAPPED_ADMIN_EMAIL = "prachauhan12@gmail.com"
+
     val LOCATIONS: List<String> = listOf(
         "Gate No. 1",
         "Gate No. 2",
@@ -105,6 +115,9 @@ object DutyConstants {
         "Guard",
     )
 
+    fun formatEmployeeCode(number: Int): String =
+        java.lang.String.format(java.util.Locale.US, "EMP%03d", number.coerceAtLeast(1))
+
     data class DefaultEmployee(
         val serialNumber: Int,
         val designation: String,
@@ -112,7 +125,7 @@ object DutyConstants {
     )
 
     val DEFAULT_EMPLOYEES: List<DefaultEmployee> = listOf(
-        DefaultEmployee(1, "Gunman", "Nandan Singh"),
+        DefaultEmployee(1, "Gunman", "Dadan Singh"),
         DefaultEmployee(2, "Gunman", "Sanjay Thapa"),
         DefaultEmployee(3, "Gunman", "S. P. Rai"),
         DefaultEmployee(4, "Gunman", "Vinod Kumar"),

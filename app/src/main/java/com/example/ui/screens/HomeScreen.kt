@@ -23,21 +23,29 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.EditCalendar
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +62,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.cloud.SyncState
+import com.example.data.cloud.SyncStatusUi
 import com.example.domain.DutyTimeUtils
 import com.example.domain.RegisterStatus
 import com.example.ui.ActiveDutyUiState
@@ -73,6 +83,8 @@ import com.example.ui.theme.RestSlateContainer
 import com.example.ui.theme.ShiftAmberContainer
 import com.example.ui.theme.ShiftIndigoContainer
 import com.example.ui.theme.SurfaceWhite
+import com.example.ui.theme.WarningCrimson
+import com.example.ui.theme.WarningCrimsonContainer
 
 @Composable
 fun HomeScreen(
@@ -83,6 +95,9 @@ fun HomeScreen(
     onViewTodayDuty: () -> Unit,
     onOpenPreviousRecords: () -> Unit,
     onOpenEmployees: () -> Unit,
+    syncStatus: SyncStatusUi? = null,
+    onSyncNow: (() -> Unit)? = null,
+    onSignOut: (() -> Unit)? = null,
 ) {
     val hasStartedToday = todayState.register != null && todayState.summary.assignedCount > 0
     val previewPainter = if (LocalInspectionMode.current) {
@@ -195,6 +210,98 @@ fun HomeScreen(
                                     color = Color.White.copy(alpha = 0.95f),
                                     fontWeight = FontWeight.SemiBold,
                                 )
+                            }
+                        }
+                    }
+                }
+
+                // Compact Admin Cloud Sync & Sign Out Strip (only shown when signed in)
+                if (syncStatus != null || onSignOut != null) {
+                    val syncBg: Color = when (syncStatus?.state) {
+                        SyncState.SYNCING -> NavyContainer
+                        SyncState.SYNCED -> ForestGreenContainer
+                        SyncState.ERROR -> WarningCrimsonContainer
+                        else -> RestSlateContainer
+                    }
+                    val syncFg: Color = when (syncStatus?.state) {
+                        SyncState.SYNCING -> NavyPrimary
+                        SyncState.SYNCED -> OnForestGreenContainer
+                        SyncState.ERROR -> WarningCrimson
+                        else -> OnRestSlateContainer
+                    }
+                    val syncIcon: ImageVector = when (syncStatus?.state) {
+                        SyncState.SYNCING -> Icons.Default.CloudSync
+                        SyncState.SYNCED -> Icons.Default.CloudDone
+                        SyncState.ERROR -> Icons.Default.CloudOff
+                        else -> Icons.Default.CloudSync
+                    }
+                    val syncLabel: String = when (syncStatus?.state) {
+                        SyncState.SYNCING -> syncStatus.message.ifBlank { "Syncing…" }
+                        SyncState.SYNCED -> syncStatus.message.ifBlank { "Cloud synced" }
+                        SyncState.ERROR -> syncStatus.message.ifBlank { "Sync failed" }
+                        else -> syncStatus?.message?.ifBlank { "Ready to sync" } ?: "Admin signed in"
+                    }
+                    Surface(
+                        color = syncBg,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (syncStatus?.state == SyncState.SYNCING) {
+                                CircularProgressIndicator(
+                                    color = syncFg,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = syncIcon,
+                                    contentDescription = null,
+                                    tint = syncFg,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Text(
+                                text = syncLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = syncFg,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (onSyncNow != null) {
+                                TextButton(
+                                    onClick = onSyncNow,
+                                    enabled = syncStatus?.state != SyncState.SYNCING,
+                                    modifier = Modifier.testTag("home_sync_now_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Sync,
+                                        contentDescription = "Sync now",
+                                        tint = syncFg,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Sync", color = syncFg, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            if (onSignOut != null) {
+                                IconButton(
+                                    onClick = onSignOut,
+                                    modifier = Modifier.testTag("home_sign_out_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Logout,
+                                        contentDescription = "Sign out",
+                                        tint = syncFg,
+                                    )
+                                }
                             }
                         }
                     }

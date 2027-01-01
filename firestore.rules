@@ -1,0 +1,239 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helper Functions ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isSelf(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn()
+        && ('email' in request.auth.token)
+        && ('email_verified' in request.auth.token)
+        && request.auth.token.email == 'prachauhan12@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        isBootstrappedAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidDateIso(dateIso) {
+      return dateIso is string && dateIso.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidEmployeeCode(code) {
+      return code is string && code.matches('^EMP[0-9]{3,6}$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- Entity Validators ---
+    function isValidAdminDoc(data) {
+      return data.keys().hasAll(['createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'displayName', 'createdAt', 'updatedAt'])
+        && (!('email' in data) || (data.email is string && data.email.size() <= 200))
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120))
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUserDoc(data) {
+      return data.keys().hasAll(['email', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'displayName', 'role', 'employeeId', 'createdAt', 'updatedAt'])
+        && data.email is string && data.email.size() >= 1 && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.role in ['ADMIN', 'EMPLOYEE']
+        && (
+          (data.role == 'ADMIN' && !('employeeId' in data)) ||
+          (data.role == 'EMPLOYEE' && ('employeeId' in data) && isValidEmployeeCode(data.employeeId))
+        )
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidEmployeeDoc(data) {
+      return data.keys().hasAll(['serialNumber', 'name', 'designation', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['serialNumber', 'name', 'designation', 'active', 'linkedUid', 'linkedEmail', 'createdAt', 'updatedAt'])
+        && data.serialNumber is int && data.serialNumber >= 1 && data.serialNumber <= 999
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.designation is string && data.designation.size() >= 1 && data.designation.size() <= 60
+        && data.active is bool
+        && (!('linkedUid' in data) || (data.linkedUid is string && data.linkedUid.size() >= 1 && data.linkedUid.size() <= 128))
+        && (!('linkedEmail' in data) || (data.linkedEmail is string && data.linkedEmail.size() >= 1 && data.linkedEmail.size() <= 200))
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRegisterDoc(data) {
+      return data.keys().hasAll(['dateIso', 'status', 'notes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['dateIso', 'status', 'notes', 'createdAt', 'updatedAt', 'publishedAt'])
+        && isValidDateIso(data.dateIso)
+        && data.status in ['DRAFT', 'PUBLISHED']
+        && data.notes is string && data.notes.size() <= 500
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt)
+        && (!('publishedAt' in data) || isValidTimestamp(data.publishedAt));
+    }
+
+    function isValidAllocationDoc(data) {
+      return data.keys().hasAll([
+          'dateIso', 'employeeId', 'serialNumber', 'employeeName', 'designation',
+          'shiftCode', 'startTime', 'endTime', 'location', 'extendsNextDay',
+          'regularHours', 'published', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'dateIso', 'employeeId', 'employeeUid', 'serialNumber', 'employeeName', 'designation',
+          'shiftCode', 'startTime', 'endTime', 'location', 'extendsNextDay',
+          'regularHours', 'published', 'createdAt', 'updatedAt'
+        ])
+        && isValidDateIso(data.dateIso)
+        && isValidEmployeeCode(data.employeeId)
+        && (!('employeeUid' in data) || (data.employeeUid is string && data.employeeUid.size() >= 1 && data.employeeUid.size() <= 128))
+        && data.serialNumber is int && data.serialNumber >= 1 && data.serialNumber <= 999
+        && data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 120
+        && data.designation is string && data.designation.size() >= 1 && data.designation.size() <= 60
+        && data.shiftCode in ['SHIFT_1', 'SHIFT_2', 'SHIFT_3', 'REST', 'UNASSIGNED']
+        && data.startTime is string && data.startTime.size() <= 20
+        && data.endTime is string && data.endTime.size() <= 20
+        && data.location is string && data.location.size() <= 60
+        && data.extendsNextDay is bool
+        && data.regularHours is number && data.regularHours >= 0 && data.regularHours <= 24
+        && data.published is bool
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidOvertimeDoc(data) {
+      return data.keys().hasAll([
+          'dateIso', 'employeeId', 'employeeName', 'designation',
+          'startMinutes', 'endMinutes', 'durationMinutes', 'location',
+          'extendsNextDay', 'notes', 'published', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'dateIso', 'employeeId', 'employeeUid', 'employeeName', 'designation',
+          'startMinutes', 'endMinutes', 'durationMinutes', 'location',
+          'extendsNextDay', 'notes', 'published', 'createdAt', 'updatedAt'
+        ])
+        && isValidDateIso(data.dateIso)
+        && isValidEmployeeCode(data.employeeId)
+        && (!('employeeUid' in data) || (data.employeeUid is string && data.employeeUid.size() >= 1 && data.employeeUid.size() <= 128))
+        && data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 120
+        && data.designation is string && data.designation.size() >= 1 && data.designation.size() <= 60
+        && data.startMinutes is int && data.startMinutes >= 0 && data.startMinutes <= 1439
+        && data.endMinutes is int && data.endMinutes >= 0 && data.endMinutes <= 1439
+        && data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 1440
+        && data.location is string && data.location.size() >= 1 && data.location.size() <= 60
+        && data.extendsNextDay is bool
+        && data.notes is string && data.notes.size() <= 300
+        && data.published is bool
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    // --- Collection Rules ---
+    match /admins/{uid} {
+      allow get: if isAdmin() || isSelf(uid);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(uid) && isValidAdminDoc(request.resource.data);
+      allow update: if isAdmin() && isValidAdminDoc(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAdmin();
+    }
+
+    match /users/{uid} {
+      allow get: if isAdmin() || isSelf(uid);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(uid) && isValidUserDoc(request.resource.data);
+      allow update: if isAdmin() && isValidUserDoc(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAdmin();
+    }
+
+    match /employees/{employeeId} {
+      allow get: if isAdmin() || (isSignedIn() && resource.data.linkedUid == request.auth.uid);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidEmployeeCode(employeeId) && isValidEmployeeDoc(request.resource.data);
+      allow update: if isAdmin() && isValidEmployeeDoc(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAdmin();
+    }
+
+    match /duty_registers/{dateIso} {
+      allow get: if isAdmin() || (isSignedIn() && resource.data.status == 'PUBLISHED');
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidDateIso(dateIso)
+        && isValidRegisterDoc(request.resource.data)
+        && request.resource.data.dateIso == dateIso;
+      allow update: if isAdmin() && isValidRegisterDoc(request.resource.data)
+        && request.resource.data.dateIso == dateIso
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAdmin();
+    }
+
+    match /duty_allocations/{docId} {
+      allow get: if isAdmin() || (
+        isSignedIn()
+        && resource.data.published == true
+        && resource.data.employeeUid == request.auth.uid
+      );
+      allow list: if isAdmin() || (
+        isSignedIn()
+        && resource.data.published == true
+        && resource.data.employeeUid == request.auth.uid
+      );
+      allow create: if isAdmin()
+        && isValidId(docId)
+        && isValidAllocationDoc(request.resource.data)
+        && docId == (request.resource.data.dateIso + '_' + request.resource.data.employeeId);
+      allow update: if isAdmin()
+        && isValidAllocationDoc(request.resource.data)
+        && docId == (request.resource.data.dateIso + '_' + request.resource.data.employeeId)
+        && request.resource.data.dateIso == resource.data.dateIso
+        && request.resource.data.employeeId == resource.data.employeeId
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAdmin();
+    }
+
+    match /overtime_entries/{docId} {
+      allow get: if isAdmin() || (
+        isSignedIn()
+        && resource.data.published == true
+        && resource.data.employeeUid == request.auth.uid
+      );
+      allow list: if isAdmin() || (
+        isSignedIn()
+        && resource.data.published == true
+        && resource.data.employeeUid == request.auth.uid
+      );
+      allow create: if isAdmin()
+        && isValidId(docId)
+        && isValidOvertimeDoc(request.resource.data);
+      allow update: if isAdmin()
+        && isValidOvertimeDoc(request.resource.data)
+        && request.resource.data.dateIso == resource.data.dateIso
+        && request.resource.data.employeeId == resource.data.employeeId
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAdmin();
+    }
+  }
+}

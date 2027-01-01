@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Preview
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.filled.WbTwilight
 import androidx.compose.material3.AlertDialog
@@ -100,6 +101,7 @@ fun DutyAllocationScreen(
     onShiftSelected: (DutyAllocationEntity, ShiftType) -> Unit,
     onLocationSelected: (DutyAllocationEntity, String) -> Unit,
     onCopyPreviousDay: () -> Unit,
+    onSaveDraft: () -> Unit,
     onOpenOvertime: () -> Unit,
     onOpenPreview: () -> Unit,
     onBack: () -> Unit,
@@ -194,24 +196,46 @@ fun DutyAllocationScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    OutlinedButton(
+                        onClick = onSaveDraft,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.5.dp, NavyPrimary),
+                        contentPadding = PaddingValues(vertical = 13.dp, horizontal = 8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("allocation_save_draft_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Save,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Save Draft",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                    }
+
                     OutlinedButton(
                         onClick = onOpenOvertime,
                         shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.5.dp, NavyPrimary),
-                        contentPadding = PaddingValues(vertical = 14.dp, horizontal = 14.dp),
+                        contentPadding = PaddingValues(vertical = 13.dp, horizontal = 8.dp),
                         modifier = Modifier
-                            .weight(0.95f)
+                            .weight(0.9f)
                             .testTag("allocation_open_ot_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Default.AddAlarm,
                             contentDescription = null,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(18.dp),
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = if (state.summary.otCount > 0) "OT (${state.summary.otCount})" else "Add OT",
                             fontWeight = FontWeight.Bold,
@@ -226,19 +250,19 @@ fun DutyAllocationScreen(
                             containerColor = NavyPrimary,
                             contentColor = Color.White,
                         ),
-                        contentPadding = PaddingValues(vertical = 14.dp, horizontal = 14.dp),
+                        contentPadding = PaddingValues(vertical = 13.dp, horizontal = 8.dp),
                         modifier = Modifier
-                            .weight(1.25f)
+                            .weight(1f)
                             .testTag("allocation_preview_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Default.Preview,
                             contentDescription = null,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(18.dp),
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "Preview Duty",
+                            text = "Preview",
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                         )

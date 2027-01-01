@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -32,6 +33,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +59,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.DutyAllocationEntity
 import com.example.domain.DutyTimeUtils
 import com.example.domain.ShiftType
 import com.example.ui.ActiveDutyUiState
@@ -63,6 +67,7 @@ import com.example.ui.components.DutyTopBar
 import com.example.ui.components.StatusPill
 import com.example.ui.components.WarningBanner
 import com.example.ui.components.shiftTextColor
+import com.example.ui.theme.ForestGreen
 import com.example.ui.theme.ForestGreenContainer
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.NavyContainer
@@ -72,14 +77,21 @@ import com.example.ui.theme.OnRestSlateContainer
 import com.example.ui.theme.OnShiftAmberContainer
 import com.example.ui.theme.OnShiftIndigoContainer
 import com.example.ui.theme.OutlineSubtle
+import com.example.ui.theme.RestSlate
 import com.example.ui.theme.RestSlateContainer
 import com.example.ui.theme.ShiftAmber
 import com.example.ui.theme.ShiftAmberContainer
+import com.example.ui.theme.ShiftIndigo
 import com.example.ui.theme.ShiftIndigoContainer
 import com.example.ui.theme.SurfaceWhite
 import com.example.ui.theme.WarningCrimson
 import com.example.ui.theme.WarningCrimsonContainer
 import com.example.ui.theme.WhatsAppGreen
+
+private enum class PreviewOrder(val label: String) {
+    BY_SHIFT("By Shift"),
+    BY_SERIAL("By Sr. No."),
+}
 
 @Composable
 fun DutyPreviewScreen(
@@ -87,21 +99,22 @@ fun DutyPreviewScreen(
     isBusy: Boolean,
     onEditRegularDuty: () -> Unit,
     onEditOvertime: () -> Unit,
-    onPublishAndShare: (android.content.Context) -> Unit,
-    onShareWhatsApp: (android.content.Context) -> Unit,
-    onSharePdfOther: (android.content.Context) -> Unit,
-    onOpenPdf: (android.content.Context) -> Unit,
+    onPublishAndShare: (Context) -> Unit,
+    onShareWhatsApp: (Context) -> Unit,
+    onSharePdfOther: (Context) -> Unit,
+    onGenerateAndOpenPdf: (Context) -> Unit,
     onBack: () -> Unit,
 ) {
     BackHandler { onBack() }
 
     val context = LocalContext.current
-    var showPublishWarningDialog by remember { mutableStateOf(false) }
+    var showValidationDialog by remember { mutableStateOf(false) }
+    var previewOrder by remember { mutableStateOf(PreviewOrder.BY_SHIFT) }
 
     val warningMessages = remember(state.summary, state.overlapWarnings) {
         buildList {
             if (state.summary.unassignedCount > 0) {
-                add("${state.summary.unassignedCount} employee(s) do not have a Shift or REST selected yet.")
+                add("${state.summary.unassignedCount} employee(s) still need a Shift (1/2/3) or REST status.")
             }
             if (state.summary.missingLocationCount > 0) {
                 add("${state.summary.missingLocationCount} working employee(s) are missing a duty location.")
@@ -110,40 +123,46 @@ fun DutyPreviewScreen(
         }
     }
 
-    if (showPublishWarningDialog) {
+    val needsRegularFix = state.summary.unassignedCount > 0 || state.summary.missingLocationCount > 0
+    val needsOtFix = state.overlapWarnings.isNotEmpty()
+
+    if (showValidationDialog) {
         AlertDialog(
-            onDismissRequest = { showPublishWarningDialog = false },
-            title = { Text("Check Before Publishing") },
+            onDismissRequest = { showValidationDialog = false },
+            title = { Text("Complete Before Publishing", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Please notice:")
+                    Text("Every employee must have a shift/REST and location, and OT must not overlap regular duty:")
                     warningMessages.forEach { msg ->
                         Text("• $msg", style = MaterialTheme.typography.bodyMedium)
                     }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text("Do you want to go back and fix these first, or publish anyway?")
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        showPublishWarningDialog = false
-                        onPublishAndShare(context)
+                        showValidationDialog = false
+                        if (needsRegularFix) onEditRegularDuty() else onEditOvertime()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = WhatsAppGreen),
-                    modifier = Modifier.testTag("confirm_publish_anyway_button"),
+                    modifier = Modifier.testTag("validation_fix_now_button"),
                 ) {
-                    Text("Publish Anyway")
+                    Text(if (needsRegularFix) "Fix Duty" else "Fix OT")
                 }
             },
             dismissButton = {
-                TextButton(
-                    onClick = {
-                        showPublishWarningDialog = false
-                        onEditRegularDuty()
-                    },
-                ) {
-                    Text("Go Back & Fix")
+                if (needsRegularFix && needsOtFix) {
+                    TextButton(
+                        onClick = {
+                            showValidationDialog = false
+                            onEditOvertime()
+                        },
+                    ) {
+                        Text("Fix OT")
+                    }
+                } else {
+                    TextButton(onClick = { showValidationDialog = false }) {
+                        Text("Close")
+                    }
                 }
             },
         )
@@ -177,7 +196,7 @@ fun DutyPreviewScreen(
                         Button(
                             onClick = {
                                 if (warningMessages.isNotEmpty()) {
-                                    showPublishWarningDialog = true
+                                    showValidationDialog = true
                                 } else {
                                     onPublishAndShare(context)
                                 }
@@ -188,7 +207,7 @@ fun DutyPreviewScreen(
                                 containerColor = WhatsAppGreen,
                                 contentColor = Color.White,
                             ),
-                            contentPadding = PaddingValues(vertical = 16.dp),
+                            contentPadding = PaddingValues(vertical = 15.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("publish_and_share_button"),
@@ -246,30 +265,30 @@ fun DutyPreviewScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         OutlinedButton(
-                            onClick = { onOpenPdf(context) },
+                            onClick = { onGenerateAndOpenPdf(context) },
                             enabled = !isBusy && state.allocations.isNotEmpty(),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
-                                .weight(1f)
+                                .weight(1.1f)
                                 .height(48.dp)
                                 .testTag("open_pdf_button"),
                         ) {
                             Icon(Icons.Default.PictureAsPdf, contentDescription = stringResource(R.string.cd_open_pdf), modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("View PDF", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text("Generate PDF", fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
                         OutlinedButton(
                             onClick = { onSharePdfOther(context) },
                             enabled = !isBusy && state.allocations.isNotEmpty(),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
-                                .weight(1f)
+                                .weight(0.9f)
                                 .height(48.dp)
                                 .testTag("share_pdf_other_button"),
                         ) {
                             Icon(Icons.Default.Share, contentDescription = stringResource(R.string.cd_share_pdf), modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Other Apps", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text("Share", fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
                     }
                 }
@@ -288,13 +307,13 @@ fun DutyPreviewScreen(
                     .widthIn(max = 660.dp)
                     .verticalScroll(rememberScrollState())
                     .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (warningMessages.isNotEmpty()) {
                     WarningBanner(
-                        title = "Please check before publishing",
+                        title = "Required before publishing",
                         messages = warningMessages,
-                        isCritical = state.summary.unassignedCount > 0 || state.summary.missingLocationCount > 0,
+                        isCritical = needsRegularFix,
                     )
                 }
 
@@ -326,6 +345,31 @@ fun DutyPreviewScreen(
                         Icon(Icons.Default.AddAlarm, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Edit OT (${state.summary.otCount})", fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                // Grouping toggle: By Shift vs By Sr. No.
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "View:",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    PreviewOrder.entries.forEach { order ->
+                        FilterChip(
+                            selected = previewOrder == order,
+                            onClick = { previewOrder = order },
+                            label = { Text(order.label, fontWeight = FontWeight.SemiBold) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = NavyPrimary,
+                                selectedLabelColor = Color.White,
+                            ),
+                            modifier = Modifier.testTag("preview_order_${order.name.lowercase()}"),
+                        )
                     }
                 }
 
@@ -383,125 +427,70 @@ fun DutyPreviewScreen(
                             MiniCount("OT", state.summary.otCount, ShiftAmber)
                         }
 
-                        // Regular Duty Table Header
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("Sr", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.width(26.dp), textAlign = TextAlign.Center)
-                            Text("Employee", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.35f))
-                            Text("Time", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.05f))
-                            Text("Location", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(0.95f), textAlign = TextAlign.End)
-                        }
-                        HorizontalDivider(color = OutlineSubtle)
-
-                        state.allocations.forEachIndexed { index, alloc ->
-                            val shift = ShiftType.fromCode(alloc.shiftCode)
-                            val rowBg = when {
-                                shift == ShiftType.REST -> RestSlateContainer.copy(alpha = 0.55f)
-                                shift == ShiftType.UNASSIGNED -> WarningCrimsonContainer.copy(alpha = 0.55f)
-                                index % 2 == 1 -> MaterialTheme.colorScheme.background
-                                else -> SurfaceWhite
+                        if (previewOrder == PreviewOrder.BY_SHIFT) {
+                            val groupedOrder = listOf(
+                                ShiftType.SHIFT_1,
+                                ShiftType.SHIFT_2,
+                                ShiftType.SHIFT_3,
+                                ShiftType.REST,
+                                ShiftType.UNASSIGNED,
+                            )
+                            groupedOrder.forEach { shiftGroup ->
+                                val members = state.allocations.filter {
+                                    ShiftType.fromCode(it.shiftCode) == shiftGroup
+                                }
+                                if (members.isNotEmpty()) {
+                                    val bandBg = when (shiftGroup) {
+                                        ShiftType.SHIFT_1 -> ForestGreen
+                                        ShiftType.SHIFT_2 -> ShiftAmber
+                                        ShiftType.SHIFT_3 -> ShiftIndigo
+                                        ShiftType.REST -> RestSlate
+                                        ShiftType.UNASSIGNED -> WarningCrimson
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(bandBg)
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "${shiftGroup.label.uppercase()} (${members.size})",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        Text(
+                                            text = if (shiftGroup.isWorkingShift) shiftGroup.timingRangeText else "",
+                                            fontFamily = JetBrainsMono,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White.copy(alpha = 0.92f),
+                                        )
+                                    }
+                                    members.forEachIndexed { idx, alloc ->
+                                        PreviewAllocationRow(index = idx, alloc = alloc)
+                                    }
+                                }
                             }
+                        } else {
+                            // Regular Duty Table Header
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(rowBg)
-                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(
-                                    text = String.format("%02d", alloc.serialNumber),
-                                    fontFamily = JetBrainsMono,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.width(26.dp),
-                                    textAlign = TextAlign.Center,
-                                )
-                                Column(modifier = Modifier.weight(1.35f).padding(end = 4.dp)) {
-                                    Text(
-                                        text = alloc.employeeName,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = alloc.designation,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1.05f).padding(end = 4.dp)) {
-                                    when (shift) {
-                                        ShiftType.REST -> Text(
-                                            text = "REST",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = OnRestSlateContainer,
-                                        )
-                                        ShiftType.UNASSIGNED -> Text(
-                                            text = "Not set",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = WarningCrimson,
-                                        )
-                                        else -> {
-                                            Text(
-                                                text = "${shift.startDisplay} –",
-                                                fontFamily = JetBrainsMono,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Medium,
-                                            )
-                                            Text(
-                                                text = shift.endDisplay + if (shift.extendsNextDay) " (+1)" else "",
-                                                fontFamily = JetBrainsMono,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Medium,
-                                                color = shiftTextColor(shift),
-                                            )
-                                        }
-                                    }
-                                }
-                                Box(
-                                    modifier = Modifier.weight(0.95f),
-                                    contentAlignment = Alignment.CenterEnd,
-                                ) {
-                                    val locText = when (shift) {
-                                        ShiftType.REST -> "REST"
-                                        ShiftType.UNASSIGNED -> "—"
-                                        else -> alloc.location.ifBlank { "Missing" }
-                                    }
-                                    val locBg = when (shift) {
-                                        ShiftType.REST -> RestSlateContainer
-                                        ShiftType.SHIFT_1 -> ForestGreenContainer
-                                        ShiftType.SHIFT_2 -> ShiftAmberContainer
-                                        ShiftType.SHIFT_3 -> ShiftIndigoContainer
-                                        ShiftType.UNASSIGNED -> WarningCrimsonContainer
-                                    }
-                                    val locFg = if (shift.isWorkingShift && alloc.location.isBlank()) {
-                                        WarningCrimson
-                                    } else {
-                                        shiftTextColor(shift)
-                                    }
-                                    Surface(color = locBg, shape = RoundedCornerShape(6.dp)) {
-                                        Text(
-                                            text = locText,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = locFg,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                                        )
-                                    }
-                                }
+                                Text("Sr", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.width(26.dp), textAlign = TextAlign.Center)
+                                Text("Employee", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.35f))
+                                Text("Time", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.05f))
+                                Text("Location", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(0.95f), textAlign = TextAlign.End)
                             }
-                            HorizontalDivider(color = OutlineSubtle.copy(alpha = 0.6f))
+                            HorizontalDivider(color = OutlineSubtle)
+                            state.allocations.forEachIndexed { index, alloc ->
+                                PreviewAllocationRow(index = index, alloc = alloc)
+                            }
                         }
 
                         // Separate OT Section
@@ -588,6 +577,116 @@ fun DutyPreviewScreen(
             }
         }
     }
+}
+
+@Composable
+private fun PreviewAllocationRow(
+    index: Int,
+    alloc: DutyAllocationEntity,
+) {
+    val shift = ShiftType.fromCode(alloc.shiftCode)
+    val rowBg = when {
+        shift == ShiftType.REST -> RestSlateContainer.copy(alpha = 0.45f)
+        shift == ShiftType.UNASSIGNED -> WarningCrimsonContainer.copy(alpha = 0.45f)
+        index % 2 == 1 -> MaterialTheme.colorScheme.background
+        else -> SurfaceWhite
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(rowBg)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = String.format("%02d", alloc.serialNumber),
+            fontFamily = JetBrainsMono,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(26.dp),
+            textAlign = TextAlign.Center,
+        )
+        Column(modifier = Modifier.weight(1.35f).padding(end = 4.dp)) {
+            Text(
+                text = alloc.employeeName,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = alloc.designation,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Column(modifier = Modifier.weight(1.05f).padding(end = 4.dp)) {
+            when (shift) {
+                ShiftType.REST -> Text(
+                    text = "REST",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Bold,
+                    color = OnRestSlateContainer,
+                )
+                ShiftType.UNASSIGNED -> Text(
+                    text = "Not set",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Bold,
+                    color = WarningCrimson,
+                )
+                else -> {
+                    Text(
+                        text = "${shift.startDisplay} –",
+                        fontFamily = JetBrainsMono,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = shift.endDisplay + if (shift.extendsNextDay) " (+1)" else "",
+                        fontFamily = JetBrainsMono,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = shiftTextColor(shift),
+                    )
+                }
+            }
+        }
+        Box(
+            modifier = Modifier.weight(0.95f),
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            val locText = when (shift) {
+                ShiftType.REST -> "REST"
+                ShiftType.UNASSIGNED -> "—"
+                else -> alloc.location.ifBlank { "Missing" }
+            }
+            val locBg = when (shift) {
+                ShiftType.REST -> RestSlateContainer
+                ShiftType.SHIFT_1 -> ForestGreenContainer
+                ShiftType.SHIFT_2 -> ShiftAmberContainer
+                ShiftType.SHIFT_3 -> ShiftIndigoContainer
+                ShiftType.UNASSIGNED -> WarningCrimsonContainer
+            }
+            val locFg = if (shift.isWorkingShift && alloc.location.isBlank()) {
+                WarningCrimson
+            } else {
+                shiftTextColor(shift)
+            }
+            Surface(color = locBg, shape = RoundedCornerShape(6.dp)) {
+                Text(
+                    text = locText,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = locFg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                )
+            }
+        }
+    }
+    HorizontalDivider(color = OutlineSubtle.copy(alpha = 0.6f))
 }
 
 @Composable

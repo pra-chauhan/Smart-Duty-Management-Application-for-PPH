@@ -247,12 +247,22 @@ class DutyRepository(private val dao: DutyDao) {
         designation: String,
         activeDateIsoForDraftSync: String? = null,
     ): Long {
+        val existingCodes = dao.getAllEmployeesOnce()
+            .mapNotNull { it.employeeCode.ifBlank { null } }
+            .toSet()
+        var candidateNum = serialNumber.coerceAtLeast(1)
+        var code = com.example.domain.DutyConstants.formatEmployeeCode(candidateNum)
+        while (code in existingCodes) {
+            candidateNum++
+            code = com.example.domain.DutyConstants.formatEmployeeCode(candidateNum)
+        }
         val newId = dao.insertEmployee(
             EmployeeEntity(
                 serialNumber = serialNumber,
                 name = name.trim(),
                 designation = designation.trim(),
                 isActive = true,
+                employeeCode = code,
             ),
         )
         if (activeDateIsoForDraftSync != null) {
@@ -262,6 +272,52 @@ class DutyRepository(private val dao: DutyDao) {
             }
         }
         return newId
+    }
+
+    suspend fun updateEmployeeLink(id: Int, linkedUid: String?, linkedEmail: String?) {
+        dao.updateEmployeeLink(id, linkedUid?.trim()?.ifBlank { null }, linkedEmail?.trim()?.ifBlank { null })
+    }
+
+    suspend fun getAllEmployeesOnce(): List<EmployeeEntity> = dao.getAllEmployeesOnce()
+
+    suspend fun getAllRegistersOnce(): List<DutyRegisterEntity> = dao.getAllRegistersOnce()
+
+    suspend fun getAllAllocationsOnce(): List<DutyAllocationEntity> = dao.getAllAllocationsOnce()
+
+    suspend fun getAllOvertimeOnce(): List<OvertimeEntryEntity> = dao.getAllOvertimeOnce()
+
+    suspend fun getRegisterOnce(dateIso: String): DutyRegisterEntity? = dao.getRegisterOnce(dateIso)
+
+    suspend fun getAllocationsForDateOnce(dateIso: String): List<DutyAllocationEntity> =
+        dao.getAllocationsForDateOnce(dateIso)
+
+    suspend fun getOvertimeForDateOnce(dateIso: String): List<OvertimeEntryEntity> =
+        dao.getOvertimeForDateOnce(dateIso)
+
+    /**
+     * Soft-deletes an employee so past published duty sheets keep their historical snapshot.
+     * Removes the employee from any active DRAFT register so daily headcount stays accurate.
+     */
+    suspend fun deleteEmployee(
+        employee: EmployeeEntity,
+        activeDateIsoForDraftSync: String? = null,
+    ) {
+        dao.deactivateEmployee(employee.id)
+        if (activeDateIsoForDraftSync != null) {
+            val reg = dao.getRegisterOnce(activeDateIsoForDraftSync)
+            if (reg != null && RegisterStatus.fromCode(reg.status) == RegisterStatus.DRAFT) {
+                dao.deleteAllocationForEmployeeInDate(activeDateIsoForDraftSync, employee.id)
+                dao.deleteOvertimeForEmployeeInDate(activeDateIsoForDraftSync, employee.id)
+                touchRegisterUpdated(activeDateIsoForDraftSync)
+            }
+        }
+    }
+
+    suspend fun saveDraft(dateIso: String): DutyRegisterEntity {
+        val reg = ensureRegisterForDate(dateIso)
+        val updated = reg.copy(updatedAt = System.currentTimeMillis())
+        dao.updateRegister(updated)
+        return updated
     }
 
     private suspend fun touchRegisterUpdated(dateIso: String) {

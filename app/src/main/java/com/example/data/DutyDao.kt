@@ -16,6 +16,9 @@ interface DutyDao {
     @Query("SELECT * FROM employees WHERE isActive = 1 ORDER BY serialNumber ASC, id ASC")
     suspend fun getActiveEmployeesOnce(): List<EmployeeEntity>
 
+    @Query("SELECT * FROM employees ORDER BY serialNumber ASC, id ASC")
+    suspend fun getAllEmployeesOnce(): List<EmployeeEntity>
+
     @Query("SELECT COUNT(*) FROM employees")
     suspend fun getEmployeeCount(): Int
 
@@ -27,6 +30,36 @@ interface DutyDao {
 
     @Update
     suspend fun updateEmployee(employee: EmployeeEntity)
+
+    @Query("UPDATE employees SET linkedUid = :linkedUid, linkedEmail = :linkedEmail WHERE id = :id")
+    suspend fun updateEmployeeLink(id: Int, linkedUid: String?, linkedEmail: String?)
+
+    @Query("UPDATE employees SET name = :newName WHERE name = :oldName")
+    suspend fun renameEmployeeName(oldName: String, newName: String)
+
+    @Query("UPDATE duty_allocations SET employeeName = :newName WHERE employeeName = :oldName")
+    suspend fun renameEmployeeInAllocations(oldName: String, newName: String)
+
+    @Query("UPDATE overtime_entries SET employeeName = :newName WHERE employeeName = :oldName")
+    suspend fun renameEmployeeInOvertime(oldName: String, newName: String)
+
+    @Query("UPDATE employees SET isActive = 0 WHERE id = :id")
+    suspend fun deactivateEmployee(id: Int)
+
+    @Query("SELECT * FROM duty_registers ORDER BY dateIso DESC")
+    suspend fun getAllRegistersOnce(): List<DutyRegisterEntity>
+
+    @Query("SELECT * FROM duty_allocations ORDER BY dateIso DESC, serialNumber ASC, id ASC")
+    suspend fun getAllAllocationsOnce(): List<DutyAllocationEntity>
+
+    @Query("SELECT * FROM overtime_entries ORDER BY dateIso DESC, startMinutes ASC, id ASC")
+    suspend fun getAllOvertimeOnce(): List<OvertimeEntryEntity>
+
+    @Query("DELETE FROM duty_allocations WHERE dateIso = :dateIso AND employeeId = :employeeId")
+    suspend fun deleteAllocationForEmployeeInDate(dateIso: String, employeeId: Int)
+
+    @Query("DELETE FROM overtime_entries WHERE dateIso = :dateIso AND employeeId = :employeeId")
+    suspend fun deleteOvertimeForEmployeeInDate(dateIso: String, employeeId: Int)
 
     // --- Registers ---
     @Query("SELECT * FROM duty_registers WHERE dateIso = :dateIso LIMIT 1")

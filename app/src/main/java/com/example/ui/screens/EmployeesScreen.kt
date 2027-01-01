@@ -23,13 +23,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,20 +60,29 @@ import com.example.domain.DutyConstants
 import com.example.ui.components.DesignationChip
 import com.example.ui.components.DutyTopBar
 import com.example.ui.components.SerialBadge
+import com.example.ui.theme.ForestGreenContainer
+import com.example.ui.theme.NavyContainer
 import com.example.ui.theme.NavyPrimary
+import com.example.ui.theme.OnForestGreenContainer
 import com.example.ui.theme.OutlineSubtle
 import com.example.ui.theme.SurfaceWhite
+import com.example.ui.theme.WarningCrimson
 
 @Composable
 fun EmployeesScreen(
     employees: List<EmployeeEntity>,
     onUpdateEmployee: (EmployeeEntity) -> Unit,
     onAddEmployee: (Int, String, String) -> Unit,
+    onDeleteEmployee: (EmployeeEntity) -> Unit,
     onBack: () -> Unit,
+    onLinkAccount: ((EmployeeEntity, String, String) -> Unit)? = null,
+    onUnlinkAccount: ((EmployeeEntity) -> Unit)? = null,
 ) {
     BackHandler { onBack() }
 
     var editingEmployee by remember { mutableStateOf<EmployeeEntity?>(null) }
+    var deletingEmployee by remember { mutableStateOf<EmployeeEntity?>(null) }
+    var linkingEmployee by remember { mutableStateOf<EmployeeEntity?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
 
     editingEmployee?.let { emp ->
@@ -85,6 +95,51 @@ fun EmployeesScreen(
             onSave = { serial, name, designation ->
                 onUpdateEmployee(emp.copy(serialNumber = serial, name = name, designation = designation))
                 editingEmployee = null
+            },
+        )
+    }
+
+    linkingEmployee?.let { emp ->
+        LinkAccountDialog(
+            employee = emp,
+            onDismiss = { linkingEmployee = null },
+            onLink = { uid, email ->
+                onLinkAccount?.invoke(emp, uid, email)
+                linkingEmployee = null
+            },
+            onUnlink = {
+                onUnlinkAccount?.invoke(emp)
+                linkingEmployee = null
+            },
+        )
+    }
+
+    deletingEmployee?.let { emp ->
+        AlertDialog(
+            onDismissRequest = { deletingEmployee = null },
+            title = { Text("Delete Employee?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Remove ${emp.name} (${emp.designation}) from the active employee list? " +
+                        "Past published duty sheets will keep their original record safely.",
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteEmployee(emp)
+                        deletingEmployee = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = WarningCrimson, contentColor = Color.White),
+                    modifier = Modifier.testTag("confirm_delete_employee_button"),
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingEmployee = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             },
         )
     }
@@ -159,7 +214,7 @@ fun EmployeesScreen(
             ) {
                 item {
                     Text(
-                        text = "Tap Edit to update any employee name, designation, or serial number. Past published duty sheets keep their original records.",
+                        text = "Tap an employee or Edit to update details, or Delete to remove with confirmation. Past published duty sheets remain unchanged.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
@@ -170,16 +225,19 @@ fun EmployeesScreen(
                     items = employees,
                     key = { it.id },
                 ) { emp ->
-                    Card(
+                    Surface(
+                        onClick = { editingEmployee = emp },
                         shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+                        color = SurfaceWhite,
                         border = BorderStroke(1.dp, OutlineSubtle),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("employee_card_${emp.serialNumber}"),
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
@@ -192,17 +250,72 @@ fun EmployeesScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Spacer(modifier = Modifier.height(3.dp))
-                                DesignationChip(designation = emp.designation)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    DesignationChip(designation = emp.designation)
+                                    Surface(
+                                        color = NavyContainer,
+                                        shape = RoundedCornerShape(6.dp),
+                                    ) {
+                                        Text(
+                                            text = emp.resolvedCode,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = NavyPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                    if (!emp.linkedUid.isNullOrBlank()) {
+                                        Surface(
+                                            color = ForestGreenContainer,
+                                            shape = RoundedCornerShape(6.dp),
+                                        ) {
+                                            Text(
+                                                text = "Linked",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = OnForestGreenContainer,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
+                                }
                             }
-                            IconButton(
-                                onClick = { editingEmployee = emp },
-                                modifier = Modifier.testTag("edit_employee_${emp.serialNumber}"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Edit,
-                                    contentDescription = stringResource(R.string.cd_edit_employee),
-                                    tint = NavyPrimary,
-                                )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (onLinkAccount != null) {
+                                    IconButton(
+                                        onClick = { linkingEmployee = emp },
+                                        modifier = Modifier.testTag("link_employee_${emp.serialNumber}"),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (emp.linkedUid.isNullOrBlank()) Icons.Default.Link else Icons.Default.LinkOff,
+                                            contentDescription = "Link login for ${emp.name}",
+                                            tint = if (emp.linkedUid.isNullOrBlank()) NavyPrimary else OnForestGreenContainer,
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { editingEmployee = emp },
+                                    modifier = Modifier.testTag("edit_employee_${emp.serialNumber}"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Edit,
+                                        contentDescription = stringResource(R.string.cd_edit_employee),
+                                        tint = NavyPrimary,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { deletingEmployee = emp },
+                                    modifier = Modifier.testTag("delete_employee_${emp.serialNumber}"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Delete,
+                                        contentDescription = "Delete ${emp.name}",
+                                        tint = WarningCrimson,
+                                    )
+                                }
                             }
                         }
                     }
@@ -280,8 +393,9 @@ private fun EmployeeEditorDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    if (isValid && serialInt != null) {
-                        onSave(serialInt, nameText.trim(), designation.trim())
+                    val serial = serialInt ?: return@Button
+                    if (isValid) {
+                        onSave(serial, nameText.trim(), designation.trim())
                     }
                 },
                 enabled = isValid,
@@ -297,3 +411,77 @@ private fun EmployeeEditorDialog(
         },
     )
 }
+
+@Composable
+private fun LinkAccountDialog(
+    employee: EmployeeEntity,
+    onDismiss: () -> Unit,
+    onLink: (String, String) -> Unit,
+    onUnlink: () -> Unit,
+) {
+    var uidText by remember { mutableStateOf(employee.linkedUid.orEmpty()) }
+    var emailText by remember { mutableStateOf(employee.linkedEmail.orEmpty()) }
+    val cleanUid = uidText.trim()
+    val cleanEmail = emailText.trim()
+    val isValid = cleanUid.matches(Regex("^[a-zA-Z0-9_-]{1,128}$")) && cleanEmail.contains("@") && cleanEmail.length <= 200
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Link Google Login (${employee.resolvedCode})", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Ask ${employee.name} to sign in once with Google on the app and send you their User ID (UID) and email.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = emailText,
+                    onValueChange = { emailText = it },
+                    label = { Text("Employee Google Email") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("link_email_input"),
+                )
+                OutlinedTextField(
+                    value = uidText,
+                    onValueChange = { uidText = it },
+                    label = { Text("Firebase User ID (UID)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("link_uid_input"),
+                )
+                if (!employee.linkedUid.isNullOrBlank()) {
+                    TextButton(
+                        onClick = onUnlink,
+                        colors = ButtonDefaults.textButtonColors(contentColor = WarningCrimson),
+                        modifier = Modifier.testTag("unlink_account_button"),
+                    ) {
+                        Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Unlink current account")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { if (isValid) onLink(cleanUid, cleanEmail) },
+                enabled = isValid,
+                modifier = Modifier.testTag("link_account_save_button"),
+            ) {
+                Text("Link Account")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        },
+    )
+}
+

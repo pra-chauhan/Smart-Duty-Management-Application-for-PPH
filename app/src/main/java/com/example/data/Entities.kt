@@ -12,7 +12,15 @@ data class EmployeeEntity(
     val designation: String,
     val name: String,
     val isActive: Boolean = true,
-)
+    val employeeCode: String = "",
+    val linkedUid: String? = null,
+    val linkedEmail: String? = null,
+) {
+    val resolvedCode: String
+        get() = employeeCode.ifBlank {
+            com.example.domain.DutyConstants.formatEmployeeCode(if (id > 0) id else serialNumber)
+        }
+}
 
 @Entity(tableName = "duty_registers")
 data class DutyRegisterEntity(

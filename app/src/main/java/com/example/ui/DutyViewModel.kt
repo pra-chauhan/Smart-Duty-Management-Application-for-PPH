@@ -11,6 +11,10 @@ import com.example.data.DutyRegisterSummaryRow
 import com.example.data.DutyRepository
 import com.example.data.EmployeeEntity
 import com.example.data.OvertimeEntryEntity
+import com.example.data.cloud.FirestoreDutyRepository
+import com.example.data.cloud.SyncState
+import com.example.data.cloud.SyncStatusUi
+import com.example.data.cloud.unwrapFirestoreMessage
 import com.example.domain.DutySummaryCounts
 import com.example.domain.DutyTimeUtils
 import com.example.domain.OverlapWarning
@@ -30,6 +34,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -65,9 +70,14 @@ class DutyViewModel(
 
     private val repository: DutyRepository = DutyRepository(AppDatabase.getInstance(application).dutyDao())
 
+    private var cloudRepository: FirestoreDutyRepository? = null
+
+    private val _syncStatus = MutableStateFlow(SyncStatusUi())
+    val syncStatus: StateFlow<SyncStatusUi> = _syncStatus.asStateFlow()
+
     private val _backStack = MutableStateFlow<List<AppScreen>>(listOf(AppScreen.Home))
     val currentScreen: StateFlow<AppScreen> = _backStack
-        .combine(_backStack) { stack, _ -> stack.lastOrNull() ?: AppScreen.Home }
+        .map { it.lastOrNull() ?: AppScreen.Home }
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppScreen.Home)
 
     private val _todayIso = MutableStateFlow(DutyTimeUtils.todayIso())
@@ -134,8 +144,114 @@ class DutyViewModel(
 
     init {
         viewModelScope.launch {
-            repository.ensureDefaultEmployeesSeeded()
+            try {
+                repository.ensureDefaultEmployeesSeeded()
+            } catch (e: Exception) {
+                _messages.emit("Database error: ${e.message ?: "could not load employees"}")
+            }
         }
+    }
+
+    fun attachCloudRepository(repo: FirestoreDutyRepository) {
+        if (cloudRepository === repo) return
+        cloudRepository = repo
+        syncAllToCloud(showSuccessToast = false)
+    }
+
+    fun syncAllToCloud(showSuccessToast: Boolean = true) {
+        val cloud = cloudRepository ?: return
+        viewModelScope.launch {
+            _syncStatus.value = _syncStatus.value.copy(
+                state = SyncState.SYNCING,
+                message = "Syncing to Firestore…",
+            )
+            try {
+                repository.ensureDefaultEmployeesSeeded()
+                val allEmployees = repository.getAllEmployeesOnce()
+                val allRegs = repository.getAllRegistersOnce()
+                val allAllocs = repository.getAllAllocationsOnce()
+                val allOts = repository.getAllOvertimeOnce()
+
+                val result = cloud.syncAllLocalDataToCloud(allEmployees, allRegs, allAllocs, allOts)
+                result.fold(
+                    onSuccess = { syncedDates ->
+                        val now = System.currentTimeMillis()
+                        _syncStatus.value = SyncStatusUi(
+                            state = SyncState.SYNCED,
+                            message = "Cloud synced (${allEmployees.count { it.isActive }} staff, $syncedDates dates)",
+                            lastSyncedEpochMs = now,
+                        )
+                        if (showSuccessToast) {
+                            _messages.emit("Synced to cloud ($syncedDates registers)")
+                        }
+                    },
+                    onFailure = { err ->
+                        val msg = unwrapFirestoreMessage(err, "Cloud sync failed")
+                        _syncStatus.value = _syncStatus.value.copy(
+                            state = SyncState.ERROR,
+                            message = msg,
+                        )
+                        if (showSuccessToast) {
+                            _messages.emit("Saved locally. Cloud sync failed: $msg")
+                        }
+                    },
+                )
+            } catch (e: Exception) {
+                val msg = unwrapFirestoreMessage(e, "Cloud sync failed")
+                _syncStatus.value = _syncStatus.value.copy(state = SyncState.ERROR, message = msg)
+                if (showSuccessToast) {
+                    _messages.emit("Saved locally. Cloud sync failed: $msg")
+                }
+            }
+        }
+    }
+
+    private suspend fun pushDateToCloudSilently(dateIso: String): Boolean {
+        val cloud = cloudRepository ?: return false
+        _syncStatus.value = _syncStatus.value.copy(state = SyncState.SYNCING, message = "Syncing $dateIso…")
+        val reg = repository.getRegisterOnce(dateIso) ?: return false
+        val allocs = repository.getAllocationsForDateOnce(dateIso)
+        val ots = repository.getOvertimeForDateOnce(dateIso)
+        val empMap = repository.getAllEmployeesOnce().associateBy { it.id }
+        val result = cloud.syncRegisterBundleToCloud(reg, allocs, ots, empMap)
+        return result.fold(
+            onSuccess = {
+                _syncStatus.value = SyncStatusUi(
+                    state = SyncState.SYNCED,
+                    message = "Synced ${DutyTimeUtils.formatShortDisplayDate(dateIso)}",
+                    lastSyncedEpochMs = System.currentTimeMillis(),
+                )
+                true
+            },
+            onFailure = { err ->
+                _syncStatus.value = _syncStatus.value.copy(
+                    state = SyncState.ERROR,
+                    message = unwrapFirestoreMessage(err, "Cloud sync pending"),
+                )
+                false
+            },
+        )
+    }
+
+    private suspend fun pushEmployeesToCloudSilently() {
+        val cloud = cloudRepository ?: return
+        _syncStatus.value = _syncStatus.value.copy(state = SyncState.SYNCING, message = "Syncing staff…")
+        val result = cloud.syncEmployeesToCloud(repository.getAllEmployeesOnce())
+        result.fold(
+            onSuccess = {
+                _syncStatus.value = SyncStatusUi(
+                    state = SyncState.SYNCED,
+                    message = "Staff synced to cloud",
+                    lastSyncedEpochMs = System.currentTimeMillis(),
+                )
+            },
+            onFailure = { err ->
+                _syncStatus.value = _syncStatus.value.copy(
+                    state = SyncState.ERROR,
+                    message = unwrapFirestoreMessage(err, "Staff sync failed"),
+                )
+            },
+        )
     }
 
     fun refreshTodayDateIfChanged() {
@@ -158,17 +274,17 @@ class DutyViewModel(
         }
     }
 
-    fun navigateHome() {
-        _backStack.value = listOf(AppScreen.Home)
-    }
-
     fun createOrOpenTodayDuty() {
         val date = DutyTimeUtils.todayIso()
         _todayIso.value = date
         _selectedDateIso.value = date
         viewModelScope.launch {
-            repository.ensureRegisterForDate(date)
-            navigateTo(AppScreen.DutyAllocation)
+            try {
+                repository.ensureRegisterForDate(date)
+                navigateTo(AppScreen.DutyAllocation)
+            } catch (e: Exception) {
+                _messages.emit("Could not open today's duty: ${e.message ?: "unknown error"}")
+            }
         }
     }
 
@@ -177,60 +293,113 @@ class DutyViewModel(
         _todayIso.value = date
         _selectedDateIso.value = date
         viewModelScope.launch {
-            repository.ensureRegisterForDate(date)
-            navigateTo(AppScreen.DutyPreview)
+            try {
+                repository.ensureRegisterForDate(date)
+                navigateTo(AppScreen.DutyPreview)
+            } catch (e: Exception) {
+                _messages.emit("Could not load today's duty: ${e.message ?: "unknown error"}")
+            }
         }
     }
 
     fun openRecordForDate(dateIso: String, forEditing: Boolean = false) {
         _selectedDateIso.value = dateIso
         viewModelScope.launch {
-            repository.ensureRegisterForDate(dateIso)
-            navigateTo(if (forEditing) AppScreen.DutyAllocation else AppScreen.DutyPreview)
+            try {
+                repository.ensureRegisterForDate(dateIso)
+                navigateTo(if (forEditing) AppScreen.DutyAllocation else AppScreen.DutyPreview)
+            } catch (e: Exception) {
+                _messages.emit("Could not open date: ${e.message ?: "unknown error"}")
+            }
         }
     }
 
     fun openDutyAllocationForCurrentDate() {
         viewModelScope.launch {
-            repository.ensureRegisterForDate(_selectedDateIso.value)
-            navigateTo(AppScreen.DutyAllocation)
+            try {
+                repository.ensureRegisterForDate(_selectedDateIso.value)
+                navigateTo(AppScreen.DutyAllocation)
+            } catch (e: Exception) {
+                _messages.emit("Could not open editor: ${e.message ?: "unknown error"}")
+            }
         }
     }
 
     fun openOvertimeForCurrentDate() {
         viewModelScope.launch {
-            repository.ensureRegisterForDate(_selectedDateIso.value)
-            navigateTo(AppScreen.Overtime)
+            try {
+                repository.ensureRegisterForDate(_selectedDateIso.value)
+                navigateTo(AppScreen.Overtime)
+            } catch (e: Exception) {
+                _messages.emit("Could not open OT screen: ${e.message ?: "unknown error"}")
+            }
         }
     }
 
     fun openPreviewForCurrentDate() {
         viewModelScope.launch {
-            repository.ensureRegisterForDate(_selectedDateIso.value)
-            navigateTo(AppScreen.DutyPreview)
+            try {
+                repository.ensureRegisterForDate(_selectedDateIso.value)
+                navigateTo(AppScreen.DutyPreview)
+            } catch (e: Exception) {
+                _messages.emit("Could not open preview: ${e.message ?: "unknown error"}")
+            }
+        }
+    }
+
+    fun saveCurrentDraft() {
+        val dateIso = _selectedDateIso.value
+        viewModelScope.launch {
+            try {
+                repository.saveDraft(dateIso)
+                val synced = pushDateToCloudSilently(dateIso)
+                val summary = activeDutyState.value.summary
+                val syncSuffix = when {
+                    cloudRepository == null -> ""
+                    synced -> " • Synced"
+                    else -> " • Saved locally (sync pending)"
+                }
+                _messages.emit(
+                    "Draft saved for ${DutyTimeUtils.formatShortDisplayDate(dateIso)} (${summary.assignedCount}/${summary.totalEmployees} assigned)$syncSuffix",
+                )
+            } catch (e: Exception) {
+                _messages.emit("Could not save draft: ${e.message ?: "unknown error"}")
+            }
         }
     }
 
     fun setEmployeeShift(allocation: DutyAllocationEntity, shift: ShiftType) {
         viewModelScope.launch {
-            repository.updateAllocationShift(allocation, shift)
+            try {
+                repository.updateAllocationShift(allocation, shift)
+            } catch (e: Exception) {
+                _messages.emit("Could not update shift: ${e.message ?: "unknown error"}")
+            }
         }
     }
 
     fun setEmployeeLocation(allocation: DutyAllocationEntity, location: String) {
         viewModelScope.launch {
-            repository.updateAllocationLocation(allocation, location)
+            try {
+                repository.updateAllocationLocation(allocation, location)
+            } catch (e: Exception) {
+                _messages.emit("Could not update location: ${e.message ?: "unknown error"}")
+            }
         }
     }
 
     fun copyFromPreviousDay() {
         val targetDate = _selectedDateIso.value
         viewModelScope.launch {
-            val copiedFrom = repository.copyPreviousDayInto(targetDate)
-            if (copiedFrom != null) {
-                _messages.emit("Copied shifts from ${DutyTimeUtils.formatShortDisplayDate(copiedFrom)}")
-            } else {
-                _messages.emit("No previous day record found to copy")
+            try {
+                val copiedFrom = repository.copyPreviousDayInto(targetDate)
+                if (copiedFrom != null) {
+                    _messages.emit("Copied shifts from ${DutyTimeUtils.formatShortDisplayDate(copiedFrom)}")
+                } else {
+                    _messages.emit("No previous day record found to copy")
+                }
+            } catch (e: Exception) {
+                _messages.emit("Could not copy previous day: ${e.message ?: "unknown error"}")
             }
         }
     }
@@ -244,8 +413,12 @@ class DutyViewModel(
     ) {
         val dateIso = _selectedDateIso.value
         viewModelScope.launch {
-            repository.addOvertimeEntry(dateIso, employee, startMinutes, endMinutes, location, notes)
-            _messages.emit("OT duty added for ${employee.name}")
+            try {
+                repository.addOvertimeEntry(dateIso, employee, startMinutes, endMinutes, location, notes)
+                _messages.emit("OT duty added for ${employee.name}")
+            } catch (e: Exception) {
+                _messages.emit("Could not save OT: ${e.message ?: "unknown error"}")
+            }
         }
     }
 
@@ -258,38 +431,129 @@ class DutyViewModel(
         notes: String = "",
     ) {
         viewModelScope.launch {
-            repository.updateOvertimeEntry(existing, employee, startMinutes, endMinutes, location, notes)
-            _messages.emit("OT duty updated for ${employee.name}")
+            try {
+                repository.updateOvertimeEntry(existing, employee, startMinutes, endMinutes, location, notes)
+                _messages.emit("OT duty updated for ${employee.name}")
+            } catch (e: Exception) {
+                _messages.emit("Could not update OT: ${e.message ?: "unknown error"}")
+            }
         }
     }
 
     fun deleteOvertime(entry: OvertimeEntryEntity) {
         viewModelScope.launch {
-            repository.deleteOvertimeEntry(entry)
-            _messages.emit("OT duty removed")
+            try {
+                repository.deleteOvertimeEntry(entry)
+                _messages.emit("OT duty removed")
+            } catch (e: Exception) {
+                _messages.emit("Could not remove OT: ${e.message ?: "unknown error"}")
+            }
         }
     }
 
     fun updateEmployee(employee: EmployeeEntity) {
         viewModelScope.launch {
-            repository.updateEmployee(employee, activeDateIsoForDraftSync = _selectedDateIso.value)
-            _messages.emit("Updated ${employee.name}")
+            try {
+                repository.updateEmployee(employee, activeDateIsoForDraftSync = _selectedDateIso.value)
+                pushEmployeesToCloudSilently()
+                _messages.emit("Updated ${employee.name}")
+            } catch (e: Exception) {
+                _messages.emit("Could not update employee: ${e.message ?: "unknown error"}")
+            }
         }
     }
 
     fun addEmployee(serialNumber: Int, name: String, designation: String) {
         viewModelScope.launch {
-            repository.addEmployee(serialNumber, name, designation, activeDateIsoForDraftSync = _selectedDateIso.value)
-            _messages.emit("Added $name")
+            try {
+                repository.addEmployee(serialNumber, name, designation, activeDateIsoForDraftSync = _selectedDateIso.value)
+                pushEmployeesToCloudSilently()
+                _messages.emit("Added $name")
+            } catch (e: Exception) {
+                _messages.emit("Could not add employee: ${e.message ?: "unknown error"}")
+            }
+        }
+    }
+
+    fun deleteEmployee(employee: EmployeeEntity) {
+        viewModelScope.launch {
+            try {
+                repository.deleteEmployee(employee, activeDateIsoForDraftSync = _selectedDateIso.value)
+                pushEmployeesToCloudSilently()
+                _messages.emit("Deleted ${employee.name}")
+            } catch (e: Exception) {
+                _messages.emit("Could not delete employee: ${e.message ?: "unknown error"}")
+            }
+        }
+    }
+
+    fun linkEmployeeAccount(employee: EmployeeEntity, uid: String, email: String) {
+        val cloud = cloudRepository
+        if (cloud == null) {
+            viewModelScope.launch { _messages.emit("Sign in as Admin to link cloud accounts") }
+            return
+        }
+        viewModelScope.launch {
+            _syncStatus.value = _syncStatus.value.copy(state = SyncState.SYNCING, message = "Linking ${employee.resolvedCode}…")
+            cloud.linkEmployeeToUid(employee, uid, email).fold(
+                onSuccess = {
+                    repository.updateEmployeeLink(employee.id, uid, email)
+                    _syncStatus.value = SyncStatusUi(
+                        state = SyncState.SYNCED,
+                        message = "Linked ${employee.resolvedCode}",
+                        lastSyncedEpochMs = System.currentTimeMillis(),
+                    )
+                    _messages.emit("Linked ${employee.name} (${employee.resolvedCode}) to $email")
+                },
+                onFailure = { err ->
+                    val msg = unwrapFirestoreMessage(err, "Could not link account")
+                    _syncStatus.value = _syncStatus.value.copy(state = SyncState.ERROR, message = msg)
+                    _messages.emit("Link failed: $msg")
+                },
+            )
+        }
+    }
+
+    fun unlinkEmployeeAccount(employee: EmployeeEntity) {
+        val cloud = cloudRepository
+        if (cloud == null) {
+            viewModelScope.launch { _messages.emit("Sign in as Admin to unlink cloud accounts") }
+            return
+        }
+        viewModelScope.launch {
+            _syncStatus.value = _syncStatus.value.copy(state = SyncState.SYNCING, message = "Unlinking ${employee.resolvedCode}…")
+            cloud.unlinkEmployeeAccount(employee).fold(
+                onSuccess = {
+                    repository.updateEmployeeLink(employee.id, null, null)
+                    _syncStatus.value = SyncStatusUi(
+                        state = SyncState.SYNCED,
+                        message = "Unlinked ${employee.resolvedCode}",
+                        lastSyncedEpochMs = System.currentTimeMillis(),
+                    )
+                    _messages.emit("Unlinked Google account from ${employee.name}")
+                },
+                onFailure = { err ->
+                    val msg = unwrapFirestoreMessage(err, "Could not unlink account")
+                    _syncStatus.value = _syncStatus.value.copy(state = SyncState.ERROR, message = msg)
+                    _messages.emit("Unlink failed: $msg")
+                },
+            )
         }
     }
 
     fun publishAndShareOnWhatsApp(context: Context, onPublished: (() -> Unit)? = null) {
         val state = activeDutyState.value
+        if (state.summary.hasWarnings) {
+            viewModelScope.launch {
+                _messages.emit("Fix pending shifts, locations, or OT overlaps before publishing")
+            }
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
             try {
                 repository.publishRegister(state.dateIso)
+                val synced = pushDateToCloudSilently(state.dateIso)
                 val updatedReg = state.register?.copy(
                     status = RegisterStatus.PUBLISHED.code,
                     publishedAt = System.currentTimeMillis(),
@@ -301,6 +565,12 @@ class DutyViewModel(
                     publishedAt = System.currentTimeMillis(),
                 )
                 val pdfFile = generatePdfFile(context, state.dateIso, updatedReg, state)
+                val cloudNote = when {
+                    cloudRepository == null -> ""
+                    synced -> " & synced to employees"
+                    else -> " (saved locally; cloud sync pending)"
+                }
+                _messages.emit("Published$cloudNote • ${pdfFile.name}")
                 onPublished?.invoke()
                 DutyShareUtils.shareOnWhatsApp(context, pdfFile, state.dateIso, state.summary)
             } catch (e: Exception) {
@@ -347,9 +617,10 @@ class DutyViewModel(
             _isBusy.value = true
             try {
                 val pdfFile = generatePdfFile(context, state.dateIso, state.register, state)
+                _messages.emit("Generated PDF: ${pdfFile.name}")
                 DutyShareUtils.openPdf(context, pdfFile)
             } catch (e: Exception) {
-                _messages.emit("Could not open PDF: ${e.message ?: "unknown error"}")
+                _messages.emit("Could not generate PDF: ${e.message ?: "unknown error"}")
             } finally {
                 _isBusy.value = false
             }
