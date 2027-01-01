@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Duty Register</string>
+    <string name="cd_app_logo">Duty Register emblem</string>
+    <string name="cd_header_banner">Workplace gatehouse at dawn</string>
+    <string name="cd_back">Go back</string>
+    <string name="cd_copy_previous">Copy previous day duty</string>
+    <string name="cd_pick_date">Choose date</string>
+    <string name="cd_edit_employee">Edit employee</string>
+    <string name="cd_delete_ot">Remove overtime entry</string>
+    <string name="cd_edit_ot">Edit overtime entry</string>
+    <string name="cd_locked_published">Published record protected from deletion</string>
+    <string name="cd_warning">Warning alert</string>
+    <string name="cd_share_whatsapp">Share duty sheet on WhatsApp</string>
+    <string name="cd_share_pdf">Share PDF file</string>
+    <string name="cd_open_pdf">Open PDF preview</string>
+    <string name="home_create_today">CREATE TODAY\'S DUTY</string>
+    <string name="home_edit_today">EDIT TODAY\'S DUTY</string>
+    <string name="home_view_today">View Today\'s Duty</string>
+    <string name="home_previous_records">Previous Duty Records</string>
+    <string name="home_manage_employees">Manage Employees</string>
+    <string name="action_add_ot">ADD OT DUTY</string>
+    <string name="action_publish_share">PUBLISH &amp; SHARE DUTY</string>
+    <string name="action_share_whatsapp">SHARE ON WHATSAPP</string>
+    <string name="action_save">Save</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_confirm">Confirm</string>
+</resources>
